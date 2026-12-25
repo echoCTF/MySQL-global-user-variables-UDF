@@ -65,10 +65,11 @@ static int store_global(const char * const name, const size_t name_len,
     Global *global = NULL;
     char *dup_value;
     
-    if ((dup_value = malloc(value_len)) == NULL) {
+    if ((dup_value = malloc(value_len + 1)) == NULL) {
         return -1;
     }
-    memcpy(dup_value, value, value_len);    
+    memcpy(dup_value, value, value_len);
+    dup_value[value_len] = 0;
     global = find_global(name, name_len);
     if (global != NULL) {
         free(global->value);
@@ -192,8 +193,6 @@ char *global_get(UDF_INIT * const initid, UDF_ARGS * const args,
     char *ret = result;
     Global *global;
 
-    (void) initid;
-    
     *is_null = 0;
     *error = 0;
     *result = 0;
@@ -211,11 +210,13 @@ char *global_get(UDF_INIT * const initid, UDF_ARGS * const args,
         *length = (unsigned long) global->value_len;
         goto xret;
     }
-    if ((ret = malloc(global->value_len)) == NULL) {
+    /* reused on every row and released by global_get_deinit() */
+    if ((ret = realloc(initid->ptr, global->value_len)) == NULL) {
         ret = result;
         *error = 1;
         goto xret;
     }
+    initid->ptr = ret;
     *length = (unsigned long) global->value_len;    
     memcpy(ret, global->value, global->value_len);
     xret:
@@ -223,6 +224,11 @@ char *global_get(UDF_INIT * const initid, UDF_ARGS * const args,
         *error = 1;
     }
     return ret;
+}
+
+void global_get_deinit(UDF_INIT * const initid)
+{
+    free(initid->ptr);
 }
 
 static my_bool global_add_init_common(UDF_INIT * const initid, UDF_ARGS * args,
@@ -280,11 +286,11 @@ static long long global_add_common(UDF_INIT * const initid,
     }
     nvalue = onvalue = strtoll(global->value, NULL, 10);
     nvalue += * ((long long *) args->args[1]);
-    asprintf(&snvalue, "%lld", nvalue);
-    if (snvalue == NULL) {
+    if (asprintf(&snvalue, "%lld", nvalue) == -1) {
         *error = 1;
         goto xret;
     }
+    free(global->value);
     global->value_len = strlen(snvalue);    
     global->value = snvalue;
     xret:
